@@ -284,7 +284,7 @@ Apart from the provided tools, you will also be able to use the container simila
 ```shell
 docker run -d -it \
     -p 127.0.0.1:9000:9000 \
-    bypanel/php-fpm:7.2-prod
+    bypanel/php-fpm:8.5-prod
 ```
 
 #### Alter PHP-FPM and system timezone
@@ -292,7 +292,7 @@ docker run -d -it \
 docker run -d -it \
     -p 127.0.0.1:9000:9000 \
     -e TIMEZONE=Europe/Berlin \
-    bypanel/php-fpm:7.2-prod
+    bypanel/php-fpm:8.5-prod
 ```
 
 #### Load custom PHP configuration
@@ -310,17 +310,7 @@ echo "xdebug.mode = debug" > config/xdebug.ini
 docker run -d -it \
     -p 127.0.0.1:9000:9000 \
     -v config:/etc/php-custom.d \
-    bypanel/php-fpm:7.2-prod
-```
-
-#### MySQL connect via 127.0.0.1 (via port-forward)
-
-Forward MySQL Port from `172.168.0.30` (or any other IP address/hostname) and Port `3306` to the PHP docker on `127.0.0.1:3306`. By this, your PHP files inside the docker can use `127.0.0.1` to connect to a MySQL database.
-```shell
-docker run -d -it \
-    -p 127.0.0.1:9000:9000 \
-    -e FORWARD_PORTS_TO_LOCALHOST='3306:172.168.0.30:3306' \
-    bypanel/php-fpm:7.2-prod
+    bypanel/php-fpm:8.5-prod
 ```
 
 #### Webserver and PHP-FPM
@@ -330,17 +320,17 @@ docker run -d -it \
 # Start PHP-FPM container
 docker run -d -it \
     -v ~/my-host-www:/var/www/default/htdocs \
-    --name php \
-    bypanel/php-fpm:7.2-prod
+    --name php85 \
+    bypanel/php-fpm:8.5-prod
 
 # Start webserver and link with PHP-FPM
 docker run -d -it \
     -p 80:80 \
     -v ~/my-host-www:/var/www/default/htdocs \
     -e PHP_FPM_ENABLE=1 \
-    -e PHP_FPM_SERVER_ADDR=php \
+    -e PHP_FPM_SERVER_ADDR=php85 \
     -e PHP_FPM_SERVER_PORT=9000 \
-    --link php \
+    --link php85 \
     bypanel/nginx
 ```
 
