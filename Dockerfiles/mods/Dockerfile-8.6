@@ -106,36 +106,10 @@ RUN set -eux \
 	# Installation: Generic
 	# Type:         PIE extension
 	# Custom:       pie command
-	#&& echo "/usr" | pie install php-amqp/php-amqp \
+	&& echo "/usr" | pie install php-amqp/php-amqp \
 	# Enabling
-	#&& docker-php-ext-enable amqp \
-	#&& true
-        && curl -fsSL -o /tmp/php-amqp.tar.gz https://github.com/php-amqp/php-amqp/archive/refs/tags/v2.2.0.tar.gz \
-        && mkdir -p /tmp/php-amqp-src \
-        && tar -xzf /tmp/php-amqp.tar.gz -C /tmp/php-amqp-src --strip-components=1 \
-        # 1. 全局替换 XtOffsetOf -> offsetof
-        && grep -rl 'XtOffsetOf' /tmp/php-amqp-src --include='*.c' --include='*.h' | xargs sed -i 's/\bXtOffsetOf\b/offsetof/g' \
-        # 2. 为 INI_STR / INI_INT / INI_FLT 提供后备定义（PHP 8.6 已移除）
-        && printf '%s\n' \
-            '#ifndef INI_STR' \
-            '# define INI_STR(name)  ((char *) zend_ini_string((name), strlen(name), 0))' \
-            '#endif' \
-            '#ifndef INI_INT' \
-            '# define INI_INT(name)  ((zend_long) zend_ini_long((name), strlen(name), 0))' \
-            '#endif' \
-            '#ifndef INI_FLT' \
-            '# define INI_FLT(name)  ((double) zend_ini_double((name), strlen(name), 0))' \
-            '#endif' \
-            >> /tmp/php-amqp-src/php_amqp.h \
-        && cd /tmp/php-amqp-src \
-        && phpize \
-        && ./configure --with-amqp \
-        && make -j$(getconf _NPROCESSORS_ONLN) \
-        && make install \
-        && docker-php-ext-enable amqp \
-        && cd / \
-        && rm -rf /tmp/php-amqp-src /tmp/php-amqp.tar.gz \
-        && true
+	&& docker-php-ext-enable amqp \
+	&& true
 
 # -------------------- Installing PHP Extension: apcu --------------------
 RUN set -eux \
@@ -446,7 +420,7 @@ RUN set -eux \
 
 # -------------------- Installing PHP Extension: oci8 --------------------
 RUN set -eux \
-	&& install-php-extensions oci8 && rm -f /usr/local/bin/docker-php-ext-enable-oci8 \
+	&& install-php-extensions php/pecl-database-oci8@main && rm -f /usr/local/bin/docker-php-ext-enable-oci8 \
 	# Enabling
 	&& docker-php-ext-enable oci8 \
 	&& true
@@ -628,9 +602,8 @@ RUN set -eux \
 	# Type:         PIE extension
 	# Default:      pie command
 	&& git clone https://github.com/php-rdkafka/php-rdkafka /tmp/rdkafka-src \
-	&& sed -i '1i #ifndef EMPTY_SWITCH_DEFAULT_CASE\n#define EMPTY_SWITCH_DEFAULT_CASE() default: ZEND_UNREACHABLE()\n#endif' /tmp/rdkafka-src/oauthbearer.c \
 	&& install-php-extensions /tmp/rdkafka-src && rm -f /usr/local/bin/docker-php-ext-enable-rdkafka \
-	&& rm -rf /tmp/rdkafka-src /tmp/rdkafka-php86.patch \
+	&& rm -rf /tmp/rdkafka-src \
 	# Enabling
 	&& docker-php-ext-enable rdkafka \
 	&& true

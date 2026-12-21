@@ -382,7 +382,7 @@ RUN set -eux \
 	# Installation: Generic
 	# Type:         PECL extension
 	# Default:      Pecl command
-	&& pecl install https://pecl.php.net/get/mongodb \
+	&& pecl install https://pecl.php.net/get/mongodb-2.5.11 \
 	# Enabling
 	&& docker-php-ext-enable mongodb \
 	&& true
