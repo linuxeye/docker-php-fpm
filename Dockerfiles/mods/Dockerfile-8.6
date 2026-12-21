@@ -116,7 +116,7 @@ RUN set -eux \
 	# Installation: Generic
 	# Type:         PIE extension
 	# Default:      pie command
-	&& pie install apcu/apcu:dev-master \
+	&& pie install apcu/apcu \
 	# Enabling
 	&& docker-php-ext-enable apcu \
 	&& true
@@ -418,12 +418,78 @@ RUN set -eux \
         && true
 
 
-# -------------------- Installing PHP Extension: oci8 --------------------
+# -------------------- Installing PHP Extension: oci8 (PIE, 指定版本) --------------------
 RUN set -eux \
-	&& install-php-extensions php/pecl-database-oci8@main && rm -f /usr/local/bin/docker-php-ext-enable-oci8 \
-	# Enabling
+	# 依赖：unzip 解压 IC，build-essential 供 PIE 编译，libaio1 为 IC 运行时依赖
+	&& apt-get update \
+	&& apt-get install -y --no-install-recommends \
+	    unzip ca-certificates curl build-essential libaio1 \
+	\
+	# 架构分支（替代原 case $(uname -m)）：
+	#   amd64 -> 21.1 / x64    arm64 -> 19.10 / arm64
+	&& ARCH="$(dpkg --print-architecture)" \
+	&& case "$ARCH" in \
+	    amd64) \
+	        ORACLE_VERSION='21.1' \
+	        ORACLE_VERSION_FULL='21.1.0.0.0' \
+	        ORACLE_REPO='211000' \
+	        ORACLE_ARCH='x64' \
+	        ORACLE_DIR='instantclient_21_1' \
+	        ;; \
+	    arm64) \
+	        ORACLE_VERSION='19.10' \
+	        ORACLE_VERSION_FULL='19.10.0.0.0dbru' \
+	        ORACLE_REPO='191000' \
+	        ORACLE_ARCH='arm64' \
+	        ORACLE_DIR='instantclient_19_10' \
+	        ;; \
+	    *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;; \
+	esac \
+	\
+	# 路径（与原函数保持一致）
+	&& ORACLE_INSTANTCLIENT_LIBPATH="/usr/lib/oracle/${ORACLE_VERSION}/client64/lib" \
+	\
+	# 下载 basiclite + sdk（对应原 $installOracleInstantClient_ic / _sdk）
+	&& ORACLE_IC_URL="https://download.oracle.com/otn_software/linux/instantclient/${ORACLE_REPO}/instantclient-basiclite-linux.${ORACLE_ARCH}-${ORACLE_VERSION_FULL}.zip" \
+	&& ORACLE_SDK_URL="https://download.oracle.com/otn_software/linux/instantclient/${ORACLE_REPO}/instantclient-sdk-linux.${ORACLE_ARCH}-${ORACLE_VERSION_FULL}.zip" \
+	&& mkdir -p /tmp/oracle "$ORACLE_INSTANTCLIENT_LIBPATH" \
+	&& curl -fsSL -o /tmp/oracle/ic.zip "$ORACLE_IC_URL" \
+	&& curl -fsSL -o /tmp/oracle/sdk.zip "$ORACLE_SDK_URL" \
+	\
+	# 解压
+	&& unzip -q /tmp/oracle/ic.zip -d /tmp/oracle/ic \
+	&& unzip -q /tmp/oracle/sdk.zip -d /tmp/oracle/sdk \
+	\
+	# basiclite 内容铺到 $ORACLE_INSTANTCLIENT_LIBPATH/
+	&& mv /tmp/oracle/ic/${ORACLE_DIR}/* "$ORACLE_INSTANTCLIENT_LIBPATH/" \
+	# SDK 落到 $ORACLE_INSTANTCLIENT_LIBPATH/sdk（原函数是 ln -sf，这里等价 mv 到同位置）
+	&& mv /tmp/oracle/sdk/${ORACLE_DIR}/sdk "$ORACLE_INSTANTCLIENT_LIBPATH/sdk" \
+	&& rm -rf /tmp/oracle \
+	\
+	# 校验 SDK 落位 + 注册动态库路径（对应原 debian 分支）
+	&& test -d "$ORACLE_INSTANTCLIENT_LIBPATH/sdk" \
+	&& echo "$ORACLE_INSTANTCLIENT_LIBPATH" > /etc/ld.so.conf.d/oracle-instantclient.conf \
+	&& ldconfig \
+	\
+	# 让 oci8 的 config.m4 通过环境变量定位 Instant Client（等价于原：
+	#   --with-oci8=instantclient,/usr/lib/oracle/<ver>/client64/lib/,<ver> ）
+	&& export ORACLE_HOME="/usr/lib/oracle/${ORACLE_VERSION}/client64" \
+	&& export PHP_OCI8_INSTANT_CLIENT="${ORACLE_INSTANTCLIENT_LIBPATH}/" \
+	\
+	# PIE 安装 oci8
+	&& pie install oci8/oci8 \
+	\
+	# 编译完毕后 SDK 不再需要，删掉以减小镜像体积（等价原 UNNEEDED_PACKAGE_LINKS 的清理）
+	&& rm -rf "${ORACLE_INSTANTCLIENT_LIBPATH}/sdk" \
+	\
 	&& docker-php-ext-enable oci8 \
 	&& true
+# -------------------- Installing PHP Extension: oci8 --------------------
+#RUN set -eux \
+#	&& install-php-extensions php/pecl-database-oci8@main && rm -f /usr/local/bin/docker-php-ext-enable-oci8 \
+#	# Enabling
+#	&& docker-php-ext-enable oci8 \
+#	&& true
 
 
 # -------------------- Installing PHP Extension: opcache --------------------
