@@ -4,10 +4,6 @@ FROM bypanel/php-fpm:8.6-base AS builder
 
 COPY --from=ghcr.io/php/pie:bin /pie /usr/bin/pie
 
-COPY --from=ghcr.io/mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
-
-ENV IPE_DONT_ENABLE=1
-
 ###
 ### Install
 ###
@@ -61,6 +57,7 @@ RUN set -eux \
 		uuid-dev \
 		zlib1g-dev \
 		libc-ares-dev \
+		libonig-dev \
 # Build tools
 		autoconf \
 		bison \
@@ -182,7 +179,7 @@ RUN set -eux \
 RUN set -eux \
 	# Installation: Generic
 	# Type:         Built-in extension
-	&& install-php-extensions mbstring && rm -f /usr/local/bin/docker-php-ext-enable-mbstring \
+	&& docker-php-ext-install -j$(getconf _NPROCESSORS_ONLN) mbstring \
 	&& true
 
 
@@ -234,13 +231,9 @@ RUN set -eux \
 # -------------------- Installing PHP Extension: igbinary --------------------
 RUN set -eux \
 	# Installation: Generic
-	# Type:         PECL extension
-	# Default:      Pecl command
-	&& curl -fL -o igbinary.tgz 'https://github.com/igbinary/igbinary/archive/refs/heads/master.tar.gz' \
-	&& tar --extract --directory /tmp --file igbinary.tgz igbinary-master \
-	&& docker-php-ext-install /tmp/igbinary-master \
-	&& rm -rf igbinary.tgz /tmp/igbinary-master \
-	\
+	# Type:         PIE extension
+	# Default:      pie command
+	&& pie install igbinary/igbinary:dev-master \
 	# Enabling
 	&& docker-php-ext-enable igbinary \
 	&& true
@@ -405,12 +398,7 @@ RUN set -eux \
         # 2. 针对 PHP 8.6 的兼容性修复：XtOffsetOf -> offsetof
         && grep -rl 'XtOffsetOf' /tmp/oauth-src --include='*.c' --include='*.h' \
             | xargs sed -i 's/\bXtOffsetOf\b/offsetof/g' \
-        # 3. 手动编译安装
-        && cd /tmp/oauth-src \
-        && phpize \
-        && ./configure \
-        && make -j$(getconf _NPROCESSORS_ONLN) \
-        && make install \
+	&& docker-php-ext-install /tmp/oauth-src \
         && docker-php-ext-enable oauth \
         # 4. 清理
         && cd / \
@@ -420,11 +408,6 @@ RUN set -eux \
 
 # -------------------- Installing PHP Extension: oci8 (PIE, 指定版本) --------------------
 RUN set -eux \
-	# 依赖：unzip 解压 IC，build-essential 供 PIE 编译，libaio1 为 IC 运行时依赖
-	&& apt-get update \
-	&& apt-get install -y --no-install-recommends \
-	    unzip ca-certificates curl build-essential libaio1 \
-	\
 	# 架构分支（替代原 case $(uname -m)）：
 	#   amd64 -> 21.1 / x64    arm64 -> 19.10 / arm64
 	&& ARCH="$(dpkg --print-architecture)" \
@@ -477,19 +460,15 @@ RUN set -eux \
 	&& export PHP_OCI8_INSTANT_CLIENT="${ORACLE_INSTANTCLIENT_LIBPATH}/" \
 	\
 	# PIE 安装 oci8
-	&& pie install oci8/oci8 \
+	&& pie install oci8/oci8 --with-oci8="instantclient,${ORACLE_INSTANTCLIENT_LIBPATH}/,${ORACLE_VERSION}" \
 	\
 	# 编译完毕后 SDK 不再需要，删掉以减小镜像体积（等价原 UNNEEDED_PACKAGE_LINKS 的清理）
 	&& rm -rf "${ORACLE_INSTANTCLIENT_LIBPATH}/sdk" \
 	\
+	&& TARGET_TRIPLET="$(gcc -dumpmachine)" \
+	&& ln -s /usr/lib/$TARGET_TRIPLET/libaio.so.1t64 /usr/lib/$TARGET_TRIPLET/libaio.so.1 \
 	&& docker-php-ext-enable oci8 \
 	&& true
-# -------------------- Installing PHP Extension: oci8 --------------------
-#RUN set -eux \
-#	&& install-php-extensions php/pecl-database-oci8@main && rm -f /usr/local/bin/docker-php-ext-enable-oci8 \
-#	# Enabling
-#	&& docker-php-ext-enable oci8 \
-#	&& true
 
 
 # -------------------- Installing PHP Extension: opcache --------------------
@@ -571,13 +550,15 @@ RUN set -eux \
 	&& true
 
 
-# -------------------- Installing PHP Extension: psr --------------------
 RUN set -eux \
-	# Installation: Generic
-	# Type:         install-php-extensions extension
-	# Default:      install-php-extensions command
-	&& install-php-extensions psr && rm -f /usr/local/bin/docker-php-ext-enable-psr \
-	# Enabling
+	# 下载并解压
+	&& curl -fsSL -o /tmp/psr.tgz https://pecl.php.net/get/psr-1.2.0.tgz \
+	&& mkdir -p /tmp/psr-src \
+	&& tar -xzf /tmp/psr.tgz -C /tmp/psr-src \
+	\
+	&& docker-php-ext-install /tmp/psr-src/psr-1.2.0 \
+	# 清理并启用
+	&& cd /tmp && rm -rf /tmp/psr-src /tmp/psr.tgz \
 	&& docker-php-ext-enable psr \
 	&& true
 
@@ -585,9 +566,9 @@ RUN set -eux \
 # -------------------- Installing PHP Extension: zstd --------------------
 RUN set -eux \
 	# Installation: Generic
-	# Type:         install-php-extensions extension
-	# Default:      install-php-extensions command
-	&& install-php-extensions zstd && rm -f /usr/local/bin/docker-php-ext-enable-zstd \
+	# Type:         Pie extension
+	# Default:      pie command
+	&& pie install kjdev/zstd \
 	# Enabling
 	&& docker-php-ext-enable zstd \
 	&& true
@@ -655,7 +636,7 @@ RUN set -eux \
 	# 2. 应用上游 PHP 8.6 兼容补丁 (PR #4)
 	&& curl -fsSL -o /tmp/pspell-php86.patch https://github.com/php/pecl-text-pspell/pull/4.patch \
 	&& (cd /tmp/pspell-src && patch -p1 < /tmp/pspell-php86.patch) \
-        && install-php-extensions /tmp/pspell-src && rm -f /usr/local/bin/docker-php-ext-enable-pspell \
+	&& docker-php-ext-install /tmp/pspell-src \
 	&& rm -rf /tmp/pspell-src /tmp/pspell-php86.patch \
 	# Enabling
 	&& docker-php-ext-enable pspell \
@@ -668,7 +649,7 @@ RUN set -eux \
 	# Type:         PIE extension
 	# Default:      pie command
 	&& git clone https://github.com/php-rdkafka/php-rdkafka /tmp/rdkafka-src \
-	&& install-php-extensions /tmp/rdkafka-src && rm -f /usr/local/bin/docker-php-ext-enable-rdkafka \
+	&& docker-php-ext-install /tmp/rdkafka-src \
 	&& rm -rf /tmp/rdkafka-src \
 	# Enabling
 	&& docker-php-ext-enable rdkafka \
@@ -743,20 +724,14 @@ RUN set -eux \
 
 
 # -------------------- Installing PHP Extension: swoole --------------------
-#RUN set -eux \
-#	# Installation: Generic
-#	# Type:         PIE extension
-#	# Custom:       pie command
-#        && git clone https://github.com/swoole/swoole-src /tmp/swoole-src \
-#        && cd /tmp/swoole-src \
-#        && phpize \
-#        && ./configure --enable-sockets --enable-openssl --enable-mysqlnd --enable-swoole-curl --enable-cares --enable-swoole-pgsql \
-#        && make \
-#        && make install \
-#        && cd / && rm -rf /tmp/swoole-src \
-#	# Enabling
-#	&& docker-php-ext-enable swoole \
-#	&& true
+RUN set -eux \
+	# Installation: Generic
+	# Type:         PIE extension
+	# Custom:       pie command
+	&& pie install swoole/swoole:6.4.x-dev --enable-sockets --enable-mysqlnd --enable-swoole-curl --enable-cares --enable-swoole-pgsql \
+	# Enabling
+	&& docker-php-ext-enable swoole \
+	&& true
 
 
 # -------------------- Installing PHP Extension: sysvmsg --------------------
@@ -827,9 +802,10 @@ RUN set -eux \
 # -------------------- Installing PHP Extension: xhprof --------------------
 RUN set -eux \
 	# Installation: Generic
-	# Type:         install-php-extensions extension
-	# Default:      install-php-extensions command
-	&& install-php-extensions xhprof && rm -f /usr/local/bin/docker-php-ext-enable-xhprof \
+	# Type:         Git extension
+	&& git clone https://github.com/longxinH/xhprof.git /tmp/xhprof-src \
+	&& docker-php-ext-install /tmp/xhprof-src/extension \
+	&& rm -rf /tmp/xhprof-src \
 	# Enabling
 	&& docker-php-ext-enable xhprof \
 	&& true
@@ -1140,8 +1116,8 @@ RUN set -eux \
 	&& php-fpm -m | grep -oiE '^xml$' \
 	&& php -m | grep -oiE '^zip$' \
 	&& php-fpm -m | grep -oiE '^zip$' \
-	#&& php -m | grep -oiE '^swoole$' \
-	#&& php-fpm -m | grep -oiE '^swoole$' \
+	&& php -m | grep -oiE '^swoole$' \
+	&& php-fpm -m | grep -oiE '^swoole$' \
 	&& php -m | grep -oiE '^sysvmsg$' \
 	&& php-fpm -m | grep -oiE '^sysvmsg$' \
 	&& php -m | grep -oiE '^sysvsem$' \
