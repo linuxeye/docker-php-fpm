@@ -2,6 +2,7 @@
 # Auto-generated via Ansible: edit ./ansible/DOCKERFILES/Dockerfile-mods.j2 instead.
 FROM bypanel/php-fpm:8.5-base AS builder
 
+COPY --from=ghcr.io/php/pie:bin /pie /usr/bin/pie
 
 ###
 ### Install
@@ -79,6 +80,7 @@ RUN set -eux \
 		pkg-config \
 		re2c \
 		xz-utils \
+		unzip \
 	&& rm -rf /var/lib/apt/lists/*
 
 
@@ -133,7 +135,7 @@ RUN set -eux \
 	&& version=$(php -r "echo PHP_MAJOR_VERSION.PHP_MINOR_VERSION;") \
 	&& ARCH="$(dpkg-architecture --query DEB_HOST_GNU_CPU)" \
 	&& if [ "${ARCH}" = "x86_64" ]; then ARCH="amd64"; fi \
-&& curl -4 --retry 3 --retry-all-errors -A "Docker" -o /tmp/blackfire-probe.tar.gz -D - -L -s https://blackfire.io/api/v1/releases/probe/php/linux/${ARCH}/$version \
+&& curl -4 -A "Docker" -o /tmp/blackfire-probe.tar.gz -D - -L -s https://blackfire.io/api/v1/releases/probe/php/linux/${ARCH}/$version \
 && mkdir -p /tmp/blackfire \
 && tar zxpf /tmp/blackfire-probe.tar.gz -C /tmp/blackfire \
 && mv /tmp/blackfire/blackfire-*.so $(php -r "echo ini_get('extension_dir');")/blackfire.so \
@@ -409,65 +411,63 @@ RUN set -eux \
 	&& docker-php-ext-enable oauth \
 	&& true
 
-
-# -------------------- Installing PHP Extension: oci8 --------------------
+# -------------------- Installing PHP Extension: oci8 (PIE, 指定版本) --------------------
 RUN set -eux \
-	# Generic pre-command
-	&& ARCH="$(dpkg-architecture --query DEB_HOST_GNU_CPU)" \
-&& ORACLE_HREF="$( \
-    curl -sS https://yum.oracle.com/repo/OracleLinux/OL7/oracle/instantclient/${ARCH}/ \
-    | tac \
-    | tac \
-    | grep -Eo 'href="getPackage/oracle-instantclient.+basiclite.+rpm"' \
-    | grep -v "19.10.0.0.0-2" \
-    | tail -1 \
-)" \
-&& ORACLE_VERSION_MAJOR="$( echo "${ORACLE_HREF}" | grep -Eo 'instantclient[.0-9]+' | sed 's/instantclient//g' )" \
-&& ORACLE_VERSION_FULL="$( echo "${ORACLE_HREF}" | grep -Eo 'basiclite-[-.0-9]+' | sed -e 's/basiclite-//g' -e 's/\.$//g' )" \
-\
-&& rpm --import http://yum.oracle.com/RPM-GPG-KEY-oracle-ol7 \
-&& curl -sS -o /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-basiclite-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-https://yum.oracle.com/repo/OracleLinux/OL7/oracle/instantclient/${ARCH}/getPackage/oracle-instantclient${ORACLE_VERSION_MAJOR}-basiclite-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& curl -sS -o /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-devel-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-https://yum.oracle.com/repo/OracleLinux/OL7/oracle/instantclient/${ARCH}/getPackage/oracle-instantclient${ORACLE_VERSION_MAJOR}-devel-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& alien \
-  -v \
-  --target=$( dpkg --print-architecture ) \
-  -i /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-basiclite-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& alien \
-  -v \
-  --target=$( dpkg --print-architecture ) \
-  -i /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-devel-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& rm -f /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-basiclite-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& rm -f /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-devel-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
- \
-	# Installation: Version specific
-	# Type:         GIT extension
-	&& git clone https://github.com/php/pecl-database-oci8 /tmp/pecl-database-oci8 \
-	&& cd /tmp/pecl-database-oci8 \
-	# Custom:       Branch
-	&& git checkout $(git tag | grep -E 'v[.0-9]+$' | sort -V | tail -1) \
-	# Default:      Install command
-	&& phpize \
-	&& ./configure --with-oci8=instantclient,/usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64/lib/,${ORACLE_VERSION_MAJOR} \
-	&& make -j$(getconf _NPROCESSORS_ONLN) \
-	&& make install \
-	&& cd /tmp && rm -rf /tmp/pecl-database-oci8 \
-	# Generic post-command
-	&& ARCH="$(dpkg-architecture --query DEB_HOST_GNU_CPU)" \
-&& ORACLE_HREF="$( \
-    curl -sS https://yum.oracle.com/repo/OracleLinux/OL7/oracle/instantclient/${ARCH}/ \
-    | tac \
-    | tac \
-    | grep -Eo 'href="getPackage/oracle-instantclient.+basiclite.+rpm"' \
-    | grep -v "19.10.0.0.0-2" \
-    | tail -1 \
-)" \
-&& ORACLE_VERSION_MAJOR="$( echo "${ORACLE_HREF}" | grep -Eo 'instantclient[.0-9]+' | sed 's/instantclient//g' )" \
-&& ORACLE_VERSION_FULL="$( echo "${ORACLE_HREF}" | grep -Eo 'basiclite-[-.0-9]+' | sed -e 's/basiclite-//g' -e 's/\.$//g' )" \
-&& (ln -sf /usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64/lib/*.so* /usr/lib/ || true) \
- \
-	# Enabling
+	# 架构分支（替代原 case $(uname -m)）：
+	#   amd64 -> 21.1 / x64    arm64 -> 19.10 / arm64
+	&& ARCH="$(dpkg --print-architecture)" \
+	&& case "$ARCH" in \
+	    amd64) \
+	        ORACLE_VERSION='21.1' \
+	        ORACLE_VERSION_FULL='21.1.0.0.0' \
+	        ORACLE_REPO='211000' \
+	        ORACLE_ARCH='x64' \
+	        ORACLE_DIR='instantclient_21_1' \
+	        ;; \
+	    arm64) \
+	        ORACLE_VERSION='19.10' \
+	        ORACLE_VERSION_FULL='19.10.0.0.0dbru' \
+	        ORACLE_REPO='191000' \
+	        ORACLE_ARCH='arm64' \
+	        ORACLE_DIR='instantclient_19_10' \
+	        ;; \
+	    *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;; \
+	esac \
+	\
+	# 路径（与原函数保持一致）
+	&& ORACLE_INSTANTCLIENT_LIBPATH="/usr/lib/oracle/${ORACLE_VERSION}/client64/lib" \
+	\
+	# 下载 basiclite + sdk（对应原 $installOracleInstantClient_ic / _sdk）
+	&& ORACLE_IC_URL="https://download.oracle.com/otn_software/linux/instantclient/${ORACLE_REPO}/instantclient-basiclite-linux.${ORACLE_ARCH}-${ORACLE_VERSION_FULL}.zip" \
+	&& ORACLE_SDK_URL="https://download.oracle.com/otn_software/linux/instantclient/${ORACLE_REPO}/instantclient-sdk-linux.${ORACLE_ARCH}-${ORACLE_VERSION_FULL}.zip" \
+	&& mkdir -p /tmp/oracle "$ORACLE_INSTANTCLIENT_LIBPATH" \
+	&& curl -fsSL -o /tmp/oracle/ic.zip "$ORACLE_IC_URL" \
+	&& curl -fsSL -o /tmp/oracle/sdk.zip "$ORACLE_SDK_URL" \
+	\
+	# 解压
+	&& unzip -q /tmp/oracle/ic.zip -d /tmp/oracle/ic \
+	&& unzip -q /tmp/oracle/sdk.zip -d /tmp/oracle/sdk \
+	\
+	# basiclite 内容铺到 $ORACLE_INSTANTCLIENT_LIBPATH/
+	&& mv /tmp/oracle/ic/${ORACLE_DIR}/* "$ORACLE_INSTANTCLIENT_LIBPATH/" \
+	# SDK 落到 $ORACLE_INSTANTCLIENT_LIBPATH/sdk（原函数是 ln -sf，这里等价 mv 到同位置）
+	&& mv /tmp/oracle/sdk/${ORACLE_DIR}/sdk "$ORACLE_INSTANTCLIENT_LIBPATH/sdk" \
+	&& rm -rf /tmp/oracle \
+	\
+	# 校验 SDK 落位 + 注册动态库路径（对应原 debian 分支）
+	&& test -d "$ORACLE_INSTANTCLIENT_LIBPATH/sdk" \
+	&& echo "$ORACLE_INSTANTCLIENT_LIBPATH" > /etc/ld.so.conf.d/oracle-instantclient.conf \
+	&& ldconfig \
+	\
+	# 让 oci8 的 config.m4 通过环境变量定位 Instant Client（等价于原：
+	#   --with-oci8=instantclient,/usr/lib/oracle/<ver>/client64/lib/,<ver> ）
+	&& export ORACLE_HOME="/usr/lib/oracle/${ORACLE_VERSION}/client64" \
+	&& export PHP_OCI8_INSTANT_CLIENT="${ORACLE_INSTANTCLIENT_LIBPATH}/" \
+	\
+	# PIE 安装 oci8
+	&& pie install oci8/oci8 --with-oci8="instantclient,${ORACLE_INSTANTCLIENT_LIBPATH}/,${ORACLE_VERSION}" \
+	\
+	&& TARGET_TRIPLET="$(gcc -dumpmachine)" \
 	&& docker-php-ext-enable oci8 \
 	&& true
 
@@ -520,46 +520,21 @@ RUN set -eux \
 
 # -------------------- Installing PHP Extension: pdo_oci --------------------
 RUN set -eux \
-	# Generic pre-command
-	&& ARCH="$(dpkg-architecture --query DEB_HOST_GNU_CPU)" \
-&& ORACLE_HREF="$( \
-    curl -sS https://yum.oracle.com/repo/OracleLinux/OL7/oracle/instantclient/${ARCH}/ \
-    | tac \
-    | tac \
-    | grep -Eo 'href="getPackage/oracle-instantclient.+basiclite.+rpm"' \
-    | grep -v "19.10.0.0.0-2" \
-    | tail -1 \
-)" \
-&& ORACLE_VERSION_MAJOR="$( echo "${ORACLE_HREF}" | grep -Eo 'instantclient[.0-9]+' | sed 's/instantclient//g' )" \
-&& ORACLE_VERSION_FULL="$( echo "${ORACLE_HREF}" | grep -Eo 'basiclite-[-.0-9]+' | sed -e 's/basiclite-//g' -e 's/\.$//g' )" \
-\
-&& rpm --import http://yum.oracle.com/RPM-GPG-KEY-oracle-ol7 \
-&& curl -sS -o /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-basiclite-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-https://yum.oracle.com/repo/OracleLinux/OL7/oracle/instantclient/${ARCH}/getPackage/oracle-instantclient${ORACLE_VERSION_MAJOR}-basiclite-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& curl -sS -o /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-devel-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-https://yum.oracle.com/repo/OracleLinux/OL7/oracle/instantclient/${ARCH}/getPackage/oracle-instantclient${ORACLE_VERSION_MAJOR}-devel-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& alien \
-  -v \
-  --target=$( dpkg --print-architecture ) \
-  -i /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-basiclite-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& alien \
-  -v \
-  --target=$( dpkg --print-architecture ) \
-  -i /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-devel-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& rm -f /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-basiclite-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& rm -f /tmp/oracle-instantclient${ORACLE_VERSION_MAJOR}-devel-${ORACLE_VERSION_FULL}.${ARCH}.rpm \
-&& (ln -s /usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64/lib/*.so* /usr/lib/ || true) \
- \
+	&& ORACLE_VERSION_MAJOR=$(ls /usr/lib/oracle) \
+	&& export ORACLE_HOME="/usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64" \
+	\
 	# Installation: Version specific
 	# Type:         GIT extension
 	&& git clone https://github.com/wantedxnn/pecl-database-pdo_oci /tmp/pecl-database-pdo_oci \
 	&& cd /tmp/pecl-database-pdo_oci \
 	# Default:      Install command
 	&& phpize \
-	&& ./configure --with-pdo-oci=instantclient,/usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64/lib/,${ORACLE_VERSION_MAJOR} \
+	&& ./configure --with-pdo-oci=instantclient,/usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64/lib \
 	&& make -j$(getconf _NPROCESSORS_ONLN) \
 	&& make install \
 	&& cd /tmp && rm -rf /tmp/pecl-database-pdo_oci \
+	# 编译完毕后 SDK 不再需要，删掉以减小镜像体积（等价原 UNNEEDED_PACKAGE_LINKS 的清理）
+	&& rm -rf "${ORACLE_INSTANTCLIENT_LIBPATH}/sdk" \
 	# Enabling
 	&& docker-php-ext-enable pdo_oci \
 	&& true
@@ -980,21 +955,11 @@ RUN set -eux \
 && sed -i'' 's|.*<policy domain="coder".*"PS".*||g' /etc/ImageMagick-7/policy.xml \
 && sed -i'' 's|.*<policy domain="delegate".*pattern="gs".*||g' /etc/ImageMagick-7/policy.xml \
   \
-	# ---------- oci8 ----------
-	&& ARCH="$(dpkg-architecture --query DEB_HOST_GNU_CPU)" \
-&& ORACLE_HREF="$( \
-    curl -sS https://yum.oracle.com/repo/OracleLinux/OL7/oracle/instantclient/${ARCH}/ \
-    | tac \
-    | tac \
-    | grep -Eo 'href="getPackage/oracle-instantclient.+basiclite.+rpm"' \
-    | grep -v "19.10.0.0.0-2" \
-    | tail -1 \
-)" \
-&& ORACLE_VERSION_MAJOR="$( echo "${ORACLE_HREF}" | grep -Eo 'instantclient[.0-9]+' | sed 's/instantclient//g' )" \
-&& ORACLE_VERSION_FULL="$( echo "${ORACLE_HREF}" | grep -Eo 'basiclite-[-.0-9]+' | sed -e 's/basiclite-//g' -e 's/\.$//g' )" \
-&& (ln -sf /usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64/lib/*.so* /usr/lib/ || true) \
-  \
-	&& true
+        # ---------- oci8 ----------
+        && TARGET_TRIPLET="$(gcc -dumpmachine)" \
+        && ORACLE_VERSION_MAJOR=$(ls /usr/lib/oracle) \
+        && (ln -sf /usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64/lib/*.so* /usr/lib/ || true) \
+        && true
 
 
 ###
