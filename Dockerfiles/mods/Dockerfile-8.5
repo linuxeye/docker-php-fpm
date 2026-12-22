@@ -521,7 +521,7 @@ RUN set -eux \
 # -------------------- Installing PHP Extension: pdo_oci --------------------
 RUN set -eux \
 	&& ORACLE_VERSION_MAJOR=$(ls /usr/lib/oracle) \
-	&& export ORACLE_HOME="/usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64" \
+	&& ORACLE_INSTANTCLIENT_LIBPATH="/usr/lib/oracle/${ORACLE_VERSION}/client64/lib" \
 	\
 	# Installation: Version specific
 	# Type:         GIT extension
@@ -529,7 +529,7 @@ RUN set -eux \
 	&& cd /tmp/pecl-database-pdo_oci \
 	# Default:      Install command
 	&& phpize \
-	&& ./configure --with-pdo-oci=instantclient,/usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64/lib \
+	&& ./configure --with-pdo-oci=instantclient,${ORACLE_INSTANTCLIENT_LIBPATH} \
 	&& make -j$(getconf _NPROCESSORS_ONLN) \
 	&& make install \
 	&& cd /tmp && rm -rf /tmp/pecl-database-pdo_oci \
