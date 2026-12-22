@@ -521,7 +521,7 @@ RUN set -eux \
 # -------------------- Installing PHP Extension: pdo_oci --------------------
 RUN set -eux \
 	&& ORACLE_VERSION_MAJOR=$(ls /usr/lib/oracle) \
-	&& ORACLE_INSTANTCLIENT_LIBPATH="/usr/lib/oracle/${ORACLE_VERSION}/client64/lib" \
+	&& ORACLE_INSTANTCLIENT_LIBPATH="/usr/lib/oracle/${ORACLE_VERSION_MAJOR}/client64/lib" \
 	\
 	# Installation: Version specific
 	# Type:         GIT extension
